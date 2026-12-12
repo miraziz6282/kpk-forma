@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Yangi xarid</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root {
+    --bg: var(--tg-theme-bg-color, #fff);
+    --text: var(--tg-theme-text-color, #111);
+    --hint: var(--tg-theme-hint-color, #888);
+    --sec: var(--tg-theme-secondary-bg-color, #f2f2f7);
+    --btn: var(--tg-theme-button-color, #2481cc);
+    --btn-text: var(--tg-theme-button-text-color, #fff);
+    --err: #d93025;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; background: var(--bg); color: var(--text);
+         font: 16px/1.4 -apple-system, system-ui, "Segoe UI", Roboto, sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  .qr { width: 100%; padding: 14px; border: 0; border-radius: 12px; background: var(--btn);
+        color: var(--btn-text); font-size: 16px; font-weight: 600; }
+  .qr-ok { margin-top: 8px; padding: 10px 12px; border-radius: 10px; background: var(--sec); font-size: 14px; }
+  label { display: block; margin: 14px 0 6px; font-size: 14px; color: var(--hint); }
+  input, select, textarea { width: 100%; padding: 12px; border: 1px solid transparent; border-radius: 10px;
+        background: var(--sec); color: var(--text); font-size: 16px; font-family: inherit; }
+  input:focus, select:focus, textarea:focus { outline: none; border-color: var(--btn); }
+  textarea { resize: vertical; min-height: 64px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { padding: 8px 12px; border-radius: 18px; background: var(--sec); border: 1px solid transparent;
+          color: var(--text); font-size: 14px; }
+  .chip.on { border-color: var(--btn); color: var(--btn); font-weight: 600; }
+  .row { display: flex; gap: 10px; }
+  .row > div { flex: 1; }
+  .opt { font-size: 12px; color: var(--hint); }
+  .err { color: var(--err); font-size: 13px; margin-top: 4px; min-height: 1em; }
+  .note { margin-top: 16px; font-size: 13px; color: var(--hint); }
+</style>
+</head>
+<body>
+<h1>🧾 Yangi xarid</h1>
+
+<button class="qr" id="scan" type="button">📷 Chekdagi QR-kodni skanerlash</button>
+<div class="qr-ok" id="qrInfo" hidden></div>
+
+<label>Karta</label>
+<div class="chips" id="cards"></div>
+<div class="err" id="e-card"></div>
+
+<div id="manual">
+  <label>Summa (so'm) <span class="opt" id="amountOpt"></span></label>
+  <input id="amount" inputmode="numeric" placeholder="250 000" autocomplete="off">
+  <div class="err" id="e-amount"></div>
+</div>
+
+<label>Xarajat turi</label>
+<div class="chips" id="cats"></div>
+<div class="err" id="e-cat"></div>
+
+<label>Nima va nima uchun olindi <span class="opt" id="purposeOpt"></span></label>
+<textarea id="purpose" placeholder="Masalan: 5 pachka A4 qog'oz, 3-sinf uchun"></textarea>
+<div class="err" id="e-purpose"></div>
+
+<div id="manual2">
+  <label>Do'kon <span class="opt">(ixtiyoriy)</span></label>
+  <input id="shop" placeholder="Korzinka, Chilonzor" autocomplete="off">
+  <div class="row">
+    <div>
+      <label>Sana</label>
+      <input id="date" type="date">
+    </div>
+    <div>
+      <label>Chek № <span class="opt">(ixt.)</span></label>
+      <input id="rno" inputmode="numeric" autocomplete="off">
+    </div>
+  </div>
+</div>
+
+<p class="note">Yuborgandan keyin bot sizdan tekshirishni so'raydi. Chek rasmini o'shanda yuborishingiz mumkin.</p>
+
+<script>
+const tg = window.Telegram.WebApp;
+tg.ready();
+tg.expand();
+
+const q = new URLSearchParams(location.search);
+const parseList = (k, def) => { try { const v = JSON.parse(q.get(k)); return Array.isArray(v) && v.length ? v : def; } catch { return def; } };
+const CARDS = parseList('cards', ['Karta 1', 'Karta 2']);
+const CATS = parseList('cats', ['Kanselyariya', "Xo'jalik mollari", 'Oziq-ovqat', "Ta'mirlash", 'Texnika', 'Transport', 'Boshqa']);
+const SOLIQ = /^https?:\/\/(new-)?ofd\.soliq\.uz\//i;
+
+const state = { card: CARDS.length === 1 ? CARDS[0] : null, cat: null, qr: null };
+const $ = (id) => document.getElementById(id);
+
+function chips(el, items, key) {
+  el.innerHTML = '';
+  items.forEach((t) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip' + (state[key] === t ? ' on' : '');
+    b.textContent = t;
+    b.onclick = () => { state[key] = t; chips(el, items, key); tg.HapticFeedback?.selectionChanged(); validate(false); };
+    el.appendChild(b);
+  });
+}
+chips($('cards'), CARDS, 'card');
+chips($('cats'), CATS, 'cat');
+
+const today = new Date();
+const iso = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+$('date').value = iso(today);
+$('date').max = iso(today);
+
+$('amount').addEventListener('input', (e) => {
+  const digits = e.target.value.replace(/\D/g, '').slice(0, 12);
+  e.target.value = digits.replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  validate(false);
+});
+['purpose', 'shop', 'rno', 'date'].forEach((id) => $(id).addEventListener('input', () => validate(false)));
+
+function setQr(url) {
+  state.qr = url;
+  const p = new URL(url).searchParams;
+  const c = p.get('c') || '';
+  const d = c.length >= 8 ? `${c.slice(6, 8)}.${c.slice(4, 6)}.${c.slice(0, 4)}` : '';
+  $('qrInfo').hidden = false;
+  $('qrInfo').textContent = `✅ Soliq cheki${p.get('r') ? ' № ' + p.get('r') : ''}${d ? ', ' + d : ''}. Summa, tovarlar va do'konni bot o'zi oladi.`;
+  $('manual').hidden = true;
+  $('manual2').hidden = true;
+  $('purposeOpt').textContent = '(ixtiyoriy)';
+  $('scan').textContent = '📷 Boshqa QR-kodni skanerlash';
+  validate(false);
+}
+
+$('scan').onclick = () => {
+  if (!tg.showScanQrPopup) { tg.showAlert("Telegram ilovangizni yangilang: QR skaner yo'q."); return; }
+  tg.showScanQrPopup({ text: 'Chekdagi soliq QR-kodini ramkaga joylang' }, (text) => {
+    if (SOLIQ.test(text || '')) { setQr(text.trim()); tg.HapticFeedback?.notificationOccurred('success'); return true; }
+    tg.HapticFeedback?.notificationOccurred('error');
+    return false; // skaner ochiq qoladi
+  });
+};
+
+function validate(show) {
+  const err = {};
+  if (!state.card) err.card = 'Kartani tanlang';
+  if (!state.cat) err.cat = 'Xarajat turini tanlang';
+  const amount = parseInt($('amount').value.replace(/\D/g, ''), 10) || 0;
+  if (!state.qr && amount <= 0) err.amount = 'Summani kiriting';
+  const purpose = $('purpose').value.trim();
+  if (!state.qr && purpose.length < 3) err.purpose = 'Kamida 3 belgi yozing';
+  for (const k of ['card', 'cat', 'amount', 'purpose']) {
+    const el = $('e-' + k);
+    if (el) el.textContent = show ? (err[k] || '') : (err[k] && el.textContent ? err[k] : '');
+  }
+  const ok = Object.keys(err).length === 0;
+  tg.MainButton.setParams({ text: 'Yuborish', is_active: true, is_visible: true });
+  return ok ? { amount, purpose } : null;
+}
+
+tg.MainButton.setText('Yuborish');
+tg.MainButton.show();
+tg.MainButton.onClick(() => {
+  const v = validate(true);
+  if (!v) { tg.HapticFeedback?.notificationOccurred('error'); return; }
+  const data = {
+    v: 1,
+    card: state.card,
+    category: state.cat,
+    qr: state.qr,
+    amount: state.qr ? null : v.amount,
+    purpose: v.purpose ? v.purpose.slice(0, 500) : null,
+    shop: state.qr ? null : ($('shop').value.trim().slice(0, 200) || null),
+    date: state.qr ? null : $('date').value,
+    rno: state.qr ? null : ($('rno').value.trim().slice(0, 50) || null),
+  };
+  tg.sendData(JSON.stringify(data));
+});
+</script>
+</body>
+</html>
